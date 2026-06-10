@@ -6,12 +6,9 @@ def process_taxi_data():
         .appName("NYC_Taxi_Direct_SQL") \
         .getOrCreate()
     
-    print("=== LEYENDO PARQUET DIRECTAMENTE DESDE HDFS ===")
     df = spark.read.parquet("hdfs:///nyc_taxi/raw/*.parquet")
     
     df.createOrReplaceTempView("taxi_trips")
-    
-    print("=== EJECUTANDO CONSULTAS ANALITICAS ===")
     
     print("1. Total de viajes registrados:")
     spark.sql("SELECT COUNT(*) as total_viajes FROM taxi_trips").show()

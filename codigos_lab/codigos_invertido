@@ -1,0 +1,72 @@
+hdfs dfs -mkdir -p /user/hadoop/indice_invertido/input/
+
+for i in {000..049}; do
+    echo "Procesando carpeta $i..."
+    unzip -q gutenberg-dammit-files-v002.zip "gutenberg-dammit-files/$i/*" -d corpus_extraido/
+    hdfs dfs -put corpus_extraido/gutenberg-dammit-files/$i /user/hadoop/indice_invertido/input/
+    rm -rf corpus_extraido/gutenberg-dammit-files/$i
+done
+
+echo "Carga completada a HDFS."
+
+hdfs dfs -du -h /user/hadoop/indice_invertido/output/
+hdfs dfs -du -h /user/hadoop/indice_invertido/input/
+hdfs dfs -du -h /user/hadoop/indice_invertido/input/*
+
+import re
+import os
+from pyspark.sql import SparkSession
+
+def process_inverted_index():
+    # Inicializar la sesion
+    spark = SparkSession.builder.appName("Gutenberg_InvertedIndex").getOrCreate()
+    sc = spark.sparkContext
+    
+    # wholeTextFiles carga cada archivo como un registro (ruta, contenido_completo)
+    # El asterisco doble /*/* asegura que lea dentro de las subcarpetas (000, 001, etc.)
+    rdd = sc.wholeTextFiles("hdfs:///user/hadoop/indice_invertido/input/*/*")
+    
+    def extract_words_and_docs(file_data):
+        file_path, text = file_data
+        filename = os.path.basename(file_path)
+        
+        # Tokenizar a minusculas y limpiar
+        words = re.findall(r'[a-z0-9]+', text.lower())
+        
+        # Usamos un set() para eliminar palabras duplicadas DENTRO del mismo documento.
+        # Si la palabra "the" aparece mil veces en el doc1, solo necesitamos mapearla una vez.
+        unique_words = set(words)
+        
+        # Generar una lista de tuplas: (palabra, documento_origen)
+        return [(word, filename) for word in unique_words]
+    
+    # Transformaciones:
+    # 1. flatMap: Aplica la funcion y aplana la lista de tuplas
+    # 2. reduceByKey: Agrupa por palabra y concatena los nombres de los documentos con una coma
+    inverted_index = rdd.flatMap(extract_words_and_docs) \
+                        .reduceByKey(lambda doc1, doc2: doc1 + ", " + doc2)
+    
+    # Guardar resultados en HDFS
+    inverted_index.saveAsTextFile("hdfs:///user/hadoop/indice_invertido/output")
+    
+    spark.stop()
+
+if __name__ == "__main__":
+    process_inverted_index()
+
+spark-submit \
+  --master yarn \
+  --deploy-mode cluster \
+  --num-executors 5 \
+  --executor-cores 2 \
+  --executor-memory 4G \
+  --driver-memory 2G \
+  inverted_index.py
+
+hdfs dfs -cat /user/hadoop/indice_invertido/output/part-00000 | head -n 20
+
+
+hdfs dfs -getmerge /user/hadoop/indice_invertido/output ./indice_invertido_consolidado.txt
+
+head -n 20 indice_invertido_consolidado.txt
+

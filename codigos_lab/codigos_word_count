@@ -1,0 +1,52 @@
+aws s3 cp s3://lab04-cristhian-unsa/wordcount/input/gutenberg-dammit-files-v002.zip ./
+hdfs dfs -mkdir -p /wordcount/input
+unzip -p gutenberg-dammit-files-v002.zip "*.txt" | hdfs dfs -put - /wordcount/input/gutenberg_corpus.txt
+hdfs dfs -du -h /wordcount/input/
+hdfs dfs -cat /wordcount/input/gutenberg_corpus.txt | head -n 20
+
+import re
+from pyspark.sql import SparkSession
+
+def process_wordcount():
+    # Inicializar la sesion de Spark
+    spark = SparkSession.builder.appName("Gutenberg_WordCount").getOrCreate()
+    sc = spark.sparkContext
+    
+    # Leer el corpus desde HDFS
+    lines = sc.textFile("hdfs:///wordcount/input/gutenberg_corpus.txt")
+    
+    # Transformaciones:
+    # 1. flatMap: Convierte a minusculas y extrae solo caracteres alfanumericos usando regex
+    # 2. map: Asigna un valor de 1 a cada palabra hallada (palabra, 1)
+    # 3. reduceByKey: Suma los valores agrupando por la palabra clave
+    counts = lines.flatMap(lambda line: re.findall(r'[a-z0-9]+', line.lower())) \
+                  .map(lambda word: (word, 1)) \
+                  .reduceByKey(lambda a, b: a + b)
+    
+    
+    # Guardar el resultado en un nuevo directorio en HDFS
+    counts.saveAsTextFile("hdfs:///wordcount/output")
+    
+    # Finalizar sesion
+    spark.stop()
+
+if __name__ == "__main__":
+    process_wordcount()
+
+
+spark-submit \
+  --master yarn \
+  --deploy-mode cluster \
+  --num-executors 5 \
+  --executor-cores 2 \
+  --executor-memory 4G \
+  --driver-memory 2G \
+  wordcount.py
+
+hdfs dfs -du -h /wordcount/output/
+hdfs dfs -cat /wordcount/output/part-00000 | head -n 20
+
+hdfs dfs -getmerge /wordcount/output ./gutenberg_wordcount_consolidado.txt
+aws s3 cp ./gutenberg_wordcount_consolidado.txt s3://lab05-spark/wordcount/gutenberg_consolidado.txt
+
+hdfs dfs -rm -r -skipTrash /wordcount/input/gutenberg_corpus.txt
